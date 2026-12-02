@@ -1,0 +1,61 @@
+name: Auto Release on Main
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - 'README.md'
+      - '.github/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-release-main
+  cancel-in-progress: false # Queues rapid pushes so two runs do not claim the same tag
+
+env:
+  BASE_VERSION: "1.0"
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Generate version tag
+        id: version
+        run: |
+          git fetch --tags --force
+          ESCAPED_BASE="${BASE_VERSION//./\\.}"
+          LAST_NUM=$(git tag -l "${BASE_VERSION}.*" \
+            | sed -n "s/^${ESCAPED_BASE}\.\([0-9][0-9]*\)$/\1/p" \
+            | sort -n \
+            | tail -n 1)
+
+          if [ -z "$LAST_NUM" ]; then
+            NEXT_NUM=1
+          else
+            NEXT_NUM=$((10#$LAST_NUM + 1))
+          fi
+
+          TAG=$(printf "%s.%03d" "$BASE_VERSION" "$NEXT_NUM")
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Package release files
+        run: |
+          zip -r "release-${{ steps.version.outputs.tag }}.zip" . \
+            -x ".git/*" ".github/*" "*.zip"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ steps.version.outputs.tag }}" \
+            "release-${{ steps.version.outputs.tag }}.zip" \
+            --target "${{ github.sha }}" \
+            --title "Release ${{ steps.version.outputs.tag }}" \
+            --generate-notes
